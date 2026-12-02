@@ -1,9 +1,9 @@
 """SSL Domain Checker – MIT License, Michael Janz / IT-Janz."""
 from __future__ import annotations
 
+import csv
 import ipaddress
 import json
-import os
 from pathlib import Path
 import queue
 import socket
@@ -14,6 +14,8 @@ from concurrent.futures import ThreadPoolExecutor, as_completed
 from datetime import datetime, timezone
 from urllib.parse import urlsplit
 import webbrowser
+
+import certifi
 
 GITHUB_URL = 'https://github.com/MJnms1980/ssl-domain-checker'
 WEBSITE = 'https://it-janz.de'
@@ -51,12 +53,14 @@ def classify(start, end, now, verified=True):
         return 'Ungültig', 'Abgelaufen seit ' + duration((now - end).total_seconds())
     remaining = (end - now).total_seconds()
     if not verified:
-        return 'Ungültig', 'Restlaufzeit: ' + duration(remaining)
+        return 'Prüfung fehlgeschlagen', 'Restlaufzeit: ' + duration(remaining)
     status = 'Gültig'
     if remaining <= 3 * 86400:
         status = 'Kritisch (≤ 3 Tage)'
     elif remaining <= 7 * 86400:
         status = 'Bald am Ablaufen (≤ 7 Tage)'
+    elif remaining <= 30 * 86400:
+        status = 'Gültig (≤ 30 Tage)'
     return status, 'Noch ' + duration(remaining)
 
 
@@ -115,6 +119,30 @@ def certificate_dates(der):
     return tuple(dates)
 
 
+def verification_context():
+    """Keep Python trust roots and add a bundled public CA store."""
+    context = ssl.create_default_context()
+    context.load_verify_locations(cafile=certifi.where())
+    # Python installations on macOS do not always discover this curl CA store.
+    if sys.platform == 'darwin' and Path('/etc/ssl/cert.pem').is_file():
+        context.load_verify_locations(cafile='/etc/ssl/cert.pem')
+    return context
+
+
+def row_tag(status):
+    if status == 'Gültig':
+        return 'valid'
+    if status == 'Gültig (≤ 30 Tage)':
+        return 'soon'
+    if status.startswith('Kritisch'):
+        return 'critical'
+    if status.startswith('Bald'):
+        return 'warning'
+    if status == 'Ungültig':
+        return 'invalid'
+    return 'error'
+
+
 def check_domain(domain, timeout=8):
     host, port = endpoint(domain)
     now = datetime.now(UTC)
@@ -126,7 +154,7 @@ def check_domain(domain, timeout=8):
     try:
         verified = True
         try:
-            certificate = fetch(ssl.create_default_context())
+            certificate = fetch(verification_context())
         except ssl.SSLCertVerificationError as error:
             verified = False
             result['details'] = f'Zertifikatsprüfung fehlgeschlagen: {error.verify_message}'
@@ -137,12 +165,12 @@ def check_domain(domain, timeout=8):
             try:
                 certificate = fetch(context)
             except (OSError, ssl.SSLError) as fetch_error:
-                result['status'] = 'Ungültig'
+                result['status'] = 'Prüfung fehlgeschlagen'
                 result['details'] += f'; Laufzeit nicht lesbar: {fetch_error}'
                 return result
         start, end = certificate_dates(certificate)
         status, remaining = classify(start, end, datetime.now(UTC), verified)
-        result.update(status=status, remaining=remaining, expires=end.astimezone().strftime('%d.%m.%Y %H:%M:%S'))
+        result.update(status=status, remaining=remaining, expires=end.astimezone().strftime('%d.%m.%Y %H:%M:%S'), expires_ts=end.timestamp())
         result['details'] = result['details'] or 'Vertrauenskette, Domainzuordnung und Gültigkeitszeitraum erfolgreich geprüft.'
     except (OSError, ssl.SSLError, ValueError) as error:
         result['details'] = f'{type(error).__name__}: {error}'
@@ -150,13 +178,8 @@ def check_domain(domain, timeout=8):
 
 
 def data_path():
-    if sys.platform == 'win32':
-        base = Path(os.environ.get('APPDATA', str(Path.home())))
-    elif sys.platform == 'darwin':
-        base = Path.home() / 'Library' / 'Application Support'
-    else:
-        base = Path(os.environ.get('XDG_CONFIG_HOME', str(Path.home() / '.config')))
-    return base / 'ssl-domain-checker' / 'domains.json'
+    """Store the customer list in the current working directory."""
+    return Path.cwd() / 'domains.json'
 
 
 def save_domains(path, domains):
@@ -168,11 +191,24 @@ def save_domains(path, domains):
 
 def load_domains(path):
     if not path.exists():
-        return []
+        # Exclusive creation preserves a file created concurrently by another instance.
+        try:
+            with path.open('x', encoding='utf-8') as output:
+                output.write('[]\n')
+        except FileExistsError:
+            pass
     values = json.loads(path.read_text(encoding='utf-8'))
     if not isinstance(values, list) or not all(isinstance(item, str) for item in values):
         raise ValueError('Die gespeicherte Domainliste hat ein ungültiges Format.')
     return list(dict.fromkeys(normalize_domain(item) for item in values))
+
+
+def export_csv(path, rows):
+    """Export the visible snapshot in its supplied order, suitable for Excel."""
+    with open(path, 'w', newline='', encoding='utf-8-sig') as output:
+        writer = csv.writer(output, delimiter=';')
+        writer.writerow(('Domain', 'Status', 'Gültigkeitsdauer', 'Gültig bis (lokal)', 'Letzte Prüfung'))
+        writer.writerows(rows)
 
 
 class App:
@@ -183,13 +219,14 @@ class App:
         self.root, self.path = root, data_path()
         self.results, self.events = {}, queue.Queue()
         self.busy = False
+        self.sort_column, self.sort_reverse = None, False
         root.title('SSL Domain Checker | IT-Janz')
         root.geometry('1150x640')
         root.minsize(850, 480)
         frame = ttk.Frame(root, padding=18)
         frame.pack(fill='both', expand=True)
         ttk.Label(frame, text='SSL Domain Checker', font=('', 22, 'bold')).pack(anchor='w')
-        ttk.Label(frame, text='Zertifikate prüfen · Warnungen bei 7 und 3 Tagen · Abgelaufen ab 0').pack(anchor='w', pady=(3, 14))
+        ttk.Label(frame, text='Grün: über 30 Tage · Hellgrün: bis 30 Tage · Gelb: bis 7 Tage · Orange: bis 3 Tage · Rot: abgelaufen · Grau: Prüffehler').pack(anchor='w', pady=(3, 14))
         ttk.Label(frame, text='Domains oder HTTPS-Adressen (eine pro Zeile, optional mit Port):').pack(anchor='w')
         self.input = tk.Text(frame, height=3, wrap='word')
         self.input.pack(fill='x', pady=6)
@@ -199,22 +236,41 @@ class App:
         self.add.pack(side='left')
         self.remove = ttk.Button(actions, text='Auswahl entfernen', command=self.remove_domains)
         self.remove.pack(side='left', padx=8)
+        self.clear = ttk.Button(actions, text='Alle entfernen', command=self.clear_domains)
+        self.clear.pack(side='left')
+        self.export = ttk.Button(actions, text='Tabelle exportieren', command=self.export_table)
+        self.export.pack(side='left', padx=8)
         self.check = ttk.Button(actions, text='Alle prüfen', command=self.start)
         self.check.pack(side='right')
         box = ttk.Frame(frame)
         box.pack(fill='both', expand=True)
         columns = ('domain', 'status', 'remaining', 'expires', 'checked')
-        self.table = ttk.Treeview(box, columns=columns, show='headings', selectmode='extended')
+        # Native macOS themes can hide row tag colors, especially on selection.
+        style = ttk.Style(root)
+        style.theme_use('clam')
+        style.map('Certificate.Treeview', background=[], foreground=[])
+        style.configure('Certificate.Treeview', rowheight=26)
+        self.table = ttk.Treeview(box, columns=columns, show='tree headings', selectmode='extended', style='Certificate.Treeview')
+        self.table.heading('#0', text='Auswahl')
+        self.table.column('#0', width=70, minwidth=70, stretch=False)
         for name, label, width in zip(columns, ('Domain', 'Status', 'Gültigkeitsdauer', 'Gültig bis (lokal)', 'Letzte Prüfung'), (210, 190, 250, 160, 160)):
             self.table.heading(name, text=label)
+            if name in ('domain', 'expires'):
+                self.table.heading(name, command=lambda column=name: self.sort_table(column))
             self.table.column(name, width=width, minwidth=100)
         scroll = ttk.Scrollbar(box, orient='vertical', command=self.table.yview)
         self.table.configure(yscrollcommand=scroll.set)
         self.table.pack(side='left', fill='both', expand=True)
         scroll.pack(side='right', fill='y')
-        for tag, color in [('valid', '#dff1df'), ('warning', '#fff0bd'), ('critical', '#ffd6af'), ('invalid', '#ffd3d3'), ('error', '#e4e4e4')]:
+        for tag, color in [('valid', '#80c780'), ('soon', '#dff1df'), ('critical', '#ffc078'), ('warning', '#fff0bd'), ('invalid', '#ffd3d3'), ('error', '#e4e4e4')]:
             self.table.tag_configure(tag, background=color, foreground='#161616')
+        from tkinter import font
+        self.selected_font = font.nametofont('TkDefaultFont').copy()
+        self.selected_font.configure(weight='bold')
+        for tag, color in [('valid', '#58a958'), ('soon', '#b9dfb9'), ('critical', '#f4a044'), ('warning', '#ffdb69'), ('invalid', '#f79898'), ('error', '#b9c5d0')]:
+            self.table.tag_configure(tag + '_selected', background=color, foreground='#101010', font=self.selected_font)
         self.table.bind('<<TreeviewSelect>>', self.show_details)
+        self.table.bind('<Button-1>', self.toggle_selection)
         self.detail = tk.StringVar(value='Wähle eine Domain für weitere Informationen.')
         ttk.Label(frame, textvariable=self.detail, wraplength=1050).pack(anchor='w', pady=10)
         self.progress = ttk.Progressbar(frame, mode='determinate')
@@ -230,9 +286,51 @@ class App:
             for domain in load_domains(self.path):
                 self.table.insert('', 'end', iid=domain, values=(domain, 'Noch nicht geprüft', '—', '—', '—'))
         except (OSError, ValueError) as error:
-            messagebox.showerror('Domainliste nicht geladen', f'{error}\nDie bestehende Datei wird nicht automatisch überschrieben.')
+            messagebox.showerror('Domainliste nicht geladen', f'{error}\nSpeicherort: {self.path}\nEine bestehende Datei wird nicht automatisch überschrieben.')
         root.protocol('WM_DELETE_WINDOW', self.close)
         root.after(100, self.poll)
+
+    def toggle_selection(self, event):
+        if self.table.identify_region(event.x, event.y) not in ('cell', 'tree'):
+            return
+        domain = self.table.identify_row(event.y)
+        if domain:
+            self.table.selection_toggle(domain)
+            self.table.focus(domain)
+            self.show_details()
+            return 'break'
+
+    def sort_table(self, column=None):
+        if column is not None:
+            self.sort_reverse = not self.sort_reverse if self.sort_column == column else False
+            self.sort_column = column
+        if self.sort_column is None:
+            return
+        domains = list(self.table.get_children())
+        if self.sort_column == 'domain':
+            ordered = sorted(domains, key=str.casefold, reverse=self.sort_reverse)
+        else:
+            known = [domain for domain in domains if self.results.get(domain, {}).get('expires_ts') is not None]
+            known_set = set(known)
+            unknown = [domain for domain in domains if domain not in known_set]
+            ordered = sorted(known, key=lambda domain: (self.results[domain]['expires_ts'], domain.casefold()), reverse=self.sort_reverse) + unknown
+        for index, domain in enumerate(ordered):
+            self.table.move(domain, '', index)
+        for name, label in [('domain', 'Domain'), ('expires', 'Gültig bis (lokal)')]:
+            self.table.heading(name, text=label + (' ▼' if self.sort_reverse else ' ▲') if self.sort_column == name else label)
+
+    def export_table(self):
+        from tkinter import filedialog
+        path = filedialog.asksaveasfilename(parent=self.root, title='Tabelle exportieren', defaultextension='.csv', initialfile='SSL_Domain_Checker.csv', filetypes=[('CSV-Tabelle', '*.csv')])
+        if not path:
+            return
+        rows = [self.table.item(domain, 'values') for domain in self.table.get_children()]
+        try:
+            export_csv(path, rows)
+        except (OSError, csv.Error) as error:
+            self.messagebox.showerror('Export fehlgeschlagen', str(error))
+            return
+        self.status.set(f'{len(rows)} Einträge in angezeigter Reihenfolge exportiert.')
 
     def persist(self):
         try:
@@ -254,6 +352,7 @@ class App:
             if not self.table.exists(domain):
                 self.table.insert('', 'end', iid=domain, values=(domain, 'Noch nicht geprüft', '—', '—', '—'))
                 added.append(domain)
+        self.sort_table()
         if self.persist():
             self.input.delete('1.0', 'end')
         else:
@@ -274,12 +373,29 @@ class App:
                 self.table.delete(domain)
                 self.results.pop(domain, None)
 
+    def clear_domains(self):
+        domains = self.table.get_children()
+        if self.busy or not domains:
+            return
+        if not self.messagebox.askyesno('Alle Domains entfernen', f'Alle {len(domains)} Domains aus der Liste entfernen?'):
+            return
+        try:
+            save_domains(self.path, [])
+        except OSError as error:
+            self.messagebox.showerror('Speichern fehlgeschlagen', str(error))
+            return
+        self.table.delete(*domains)
+        self.results.clear()
+        self.progress.configure(value=0)
+        self.status.set('Alle Domains wurden entfernt.')
+        self.show_details()
+
     def start(self):
         domains = self.table.get_children()
         if self.busy or not domains:
             return
         self.busy = True
-        for button in (self.add, self.remove, self.check):
+        for button in (self.add, self.remove, self.clear, self.check):
             button.configure(state='disabled')
         self.progress.configure(maximum=len(domains), value=0)
         self.status.set(f'Prüfung läuft: 0 / {len(domains)}')
@@ -300,13 +416,14 @@ class App:
                 kind, result = self.events.get_nowait()
                 if kind == 'done':
                     self.busy = False
-                    for button in (self.add, self.remove, self.check):
+                    for button in (self.add, self.remove, self.clear, self.check):
                         button.configure(state='normal')
+                    self.sort_table()
                     self.status.set('Prüfung abgeschlossen. Ergebnisse gelten für den angegebenen Prüfzeitpunkt.')
                 else:
                     domain, status = result['domain'], result['status']
                     self.results[domain] = result
-                    tag = 'valid' if status == 'Gültig' else 'critical' if status.startswith('Kritisch') else 'warning' if status.startswith('Bald') else 'invalid' if status == 'Ungültig' else 'error'
+                    tag = row_tag(status)
                     self.table.item(domain, values=tuple(result[key] for key in ('domain', 'status', 'remaining', 'expires', 'checked')), tags=(tag,))
                     self.progress.configure(value=float(self.progress['value']) + 1)
                     self.status.set(f'Prüfung läuft: {int(self.progress["value"])} / {int(self.progress["maximum"])}')
@@ -317,6 +434,13 @@ class App:
 
     def show_details(self, event=None):
         selected = self.table.selection()
+        selected_set = set(selected)
+        for domain in self.table.get_children():
+            result = self.results.get(domain)
+            tag = row_tag(result['status']) if result else 'error'
+            active = domain in selected_set
+            self.table.item(domain, text='✔' if active else '', tags=(tag + '_selected' if active else tag,))
+        self.remove.configure(text=f'Auswahl entfernen ({len(selected)})' if selected else 'Auswahl entfernen')
         result = self.results.get(selected[0]) if selected else None
         self.detail.set(result['details'] if result else 'Wähle eine geprüfte Domain für weitere Informationen.')
 

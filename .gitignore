@@ -5,3 +5,7 @@ build/
 dist/
 *.spec
 .DS_Store
+
+# Customer data stays local
+domains.json
+domains.tmp

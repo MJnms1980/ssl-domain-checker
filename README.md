@@ -9,6 +9,7 @@ Python 3.10 oder neuer mit Tkinter erforderlich. Unter Windows und macOS ist Tki
 ```sh
 python3 -m venv .venv
 source .venv/bin/activate
+python -m pip install -r requirements.txt
 python ssl_domain_checker.py
 ```
 
@@ -18,29 +19,44 @@ Unter macOS bei einer Installation von python.org außerdem einmal `Install Cert
 
 ## Bedienung
 
-Domains oder HTTPS-Adressen ins Eingabefeld einfügen, auch mehrere Zeilen gleichzeitig, und „Hinzufügen“ anklicken. Ein optionaler Port ist möglich, beispielsweise `example.org:8443`. Anschließend „Alle prüfen“ anklicken. Ausgewählte Domains lassen sich entfernen. Doppelte Einträge werden vermieden; internationale Domains werden unterstützt.
+Domains oder HTTPS-Adressen ins Eingabefeld einfügen, auch mehrere Zeilen gleichzeitig, und „Hinzufügen“ anklicken. Ein optionaler Port ist möglich, beispielsweise `example.org:8443`. Anschließend „Alle prüfen“ anklicken. Ausgewählte Domains sind durch ein Häkchen in der Spalte „Auswahl“, Fettschrift und eine kräftigere Statusfarbe markiert. „Auswahl entfernen“ zeigt die Anzahl der markierten Domains. Mit „Alle entfernen“ lässt sich nach einer Bestätigung die gesamte gespeicherte Liste leeren. Doppelte Einträge werden vermieden; internationale Domains werden unterstützt.
 
 | Status | Bedeutung |
 | --- | --- |
-| Gültig | Erfolgreich validiert, mehr als 7 Tage verbleiben |
+| Gültig | Erfolgreich validiert, mehr als 30 Tage verbleiben |
+| Gültig (≤ 30 Tage) | Mehr als 7 bis einschließlich 30 Tage verbleiben |
 | Bald am Ablaufen | Höchstens 7, aber mehr als 3 Tage verbleiben |
 | Kritisch | Höchstens 3 Tage verbleiben, noch nicht abgelaufen |
-| Ungültig | Abgelaufen, noch nicht gültig oder Zertifikatsprüfung fehlgeschlagen |
+| Ungültig | Abgelaufen oder noch nicht gültig (rot) |
+| Prüfung fehlgeschlagen | Vertrauenskette oder Domainzuordnung nicht bestätigt (grau, Fehlerdetails beachten) |
 | Nicht prüfbar | Zum Beispiel DNS-, Netzwerk- oder TLS-Verbindungsfehler |
+
+Die vollständigen Zeilen zeigen diese Farbstufen:
+
+| Restlaufzeit | Farbe |
+| --- | --- |
+| Mehr als 30 Tage | Grün |
+| Mehr als 7 bis einschließlich 30 Tage | Hellgrün |
+| Mehr als 3 bis einschließlich 7 Tage | Gelb |
+| Mehr als 0 bis einschließlich 3 Tage | Orange |
+| Abgelaufen oder noch nicht gültig | Rot |
+| Nicht prüfbar oder Prüfung fehlgeschlagen | Grau |
+
+Die Grenzen beziehen sich auf die genaue Restlaufzeit. Ein Klick auf eine Zeile schaltet deren Auswahl ein oder aus. Häkchen und Fettschrift kennzeichnen die Auswahl; die Statusfarbe bleibt sichtbar.
+
+Ein Klick auf „Domain“ oder „Gültig bis (lokal)“ sortiert aufsteigend, ein weiterer Klick absteigend. Ablaufdaten werden chronologisch sortiert; unbekannte Daten stehen immer am Ende. Nach einer Prüfung wird die gewählte Sortierung erneut angewendet. „Tabelle exportieren“ speichert alle angezeigten Zeilen in derselben Reihenfolge als CSV-Tabelle (UTF-8 mit BOM, Semikolon als Trennzeichen), die sich in Excel und LibreOffice öffnen lässt.
 
 Die Tabelle zeigt Ablaufdatum, Restlaufzeit beziehungsweise die Zeit seit Ablauf und den Prüfzeitpunkt. Ein Klick auf eine Zeile zeigt Fehlerdetails. Zeiten werden lokal angezeigt, Berechnungen erfolgen in UTC. Bei Vertrauens- oder Namensfehlern lässt sich der Beginn des Fehlers nicht aus dem Zertifikat ermitteln; die angezeigte Restlaufzeit ist dann nur der zeitliche Gültigkeitszeitraum.
 
-Die Domainliste wird beim Hinzufügen und Entfernen automatisch gespeichert:
+Die Domainliste liegt ausschließlich in `domains.json` im aktuellen Ausführungsordner (Arbeitsverzeichnis). Fehlt die Datei, wird beim Start eine neue Datei mit einer leeren Liste (`[]`) angelegt. Beim Hinzufügen und Entfernen wird sie automatisch aktualisiert. Der Ordner muss beschreibbar sein; Speicherfehler werden angezeigt.
 
-- Windows: `%APPDATA%/ssl-domain-checker/domains.json`
-- macOS: `~/Library/Application Support/ssl-domain-checker/domains.json`
-- Linux: `$XDG_CONFIG_HOME/ssl-domain-checker/domains.json` oder `~/.config/ssl-domain-checker/domains.json`
+Es werden keine Domainlisten aus früheren Speicherorten übernommen. Für die Kundenauslieferung keine eigene `domains.json` mitliefern. Beim Start aus einem Terminal bestimmt dessen aktueller Ordner den Speicherort, auch wenn die Programmdatei in einem anderen Ordner liegt.
 
 Prüfergebnisse werden nur während der Sitzung angezeigt und beim nächsten Start neu ermittelt. Es gibt keine feste Begrenzung der Domainanzahl; acht Domains werden gleichzeitig geprüft. Pro Netzwerkverbindung gilt ein Timeout von acht Sekunden; DNS-Auflösung kann betriebssystembedingt länger dauern. Die Oberfläche bleibt während der Prüfung bedienbar; Änderungen an der Liste sind bis zum Abschluss gesperrt.
 
 ## Prüfumfang und Datenschutz
 
-Die Prüfung verwendet den Python/OpenSSL-Vertrauensspeicher, SNI und HTTPS auf Port 443 beziehungsweise dem angegebenen Port. Zertifikatskette, Domainzuordnung und Gültigkeitszeitraum werden validiert. Ein zweiter, unverifizierter Handshake dient bei Zertifikatsfehlern ausschließlich dazu, das öffentliche Zertifikat für die Laufzeitanzeige zu lesen; es werden keine HTTP-Daten oder Zugangsdaten übertragen. Ein Server kann zwischen Verbindungen unterschiedliche Zertifikate ausliefern.
+Die Prüfung ergänzt den Python/OpenSSL-Vertrauensspeicher mit dem CA-Bündel von `certifi` und unter macOS zusätzlich `/etc/ssl/cert.pem`, sofern vorhanden. Für Updates des CA-Bündels `python -m pip install --upgrade certifi` ausführen. Beim Erstellen einer ausführbaren Anwendung muss `certifi` einschließlich seiner CA-Datei enthalten sein (PyInstaller: `--collect-data certifi`). Die Zertifikatsprüfung bleibt vollständig aktiviert. Verwendet werden SNI und HTTPS auf Port 443 beziehungsweise dem angegebenen Port. Zertifikatskette, Domainzuordnung und Gültigkeitszeitraum werden validiert. Ein zweiter, unverifizierter Handshake dient bei Zertifikatsfehlern ausschließlich dazu, das öffentliche Zertifikat für die Laufzeitanzeige zu lesen; es werden keine HTTP-Daten oder Zugangsdaten übertragen. Ein Server kann zwischen Verbindungen unterschiedliche Zertifikate ausliefern.
 
 Keine Prüfung von OCSP-/CRL-Widerrufsstatus, allen IP-Adressen einer Domain, HTTP-Weiterleitungen, STARTTLS oder vollständiger Serversicherheit. Ein gültiges Zertifikat bestätigt keine allgemeine Vertrauenswürdigkeit einer Website. Die Prüfung benötigt eine korrekt eingestellte Systemuhr. Netzwerkprobleme gelten nicht als Beweis für ein ungültiges Zertifikat.
 

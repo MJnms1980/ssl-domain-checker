@@ -2,7 +2,14 @@
 
 Deutsches Python-Programm mit grafischer Oberfläche zur wiederholten Prüfung von SSL/TLS-Zertifikaten beliebig vieler Domains. Entwicklung: [IT-Janz](https://it-janz.de), Michael Janz. [GitHub](https://github.com/MJnms1980/ssl-domain-checker).
 
-## Starten
+## Starten ohne Python-Installation
+
+Ein passendes Desktop-ZIP vollständig in einen beschreibbaren Ordner entpacken:
+macOS-arm64 für Apple-Chips, macOS-x64 für Intel-Macs, Windows-x64 für 64-Bit-Windows.
+Die macOS-App bzw. die Windows-EXE per Doppelklick öffnen.
+Details und Hinweise zur Signatur stehen in [PAKET-HINWEISE.txt](PAKET-HINWEISE.txt).
+
+## Starten aus dem Quellcode
 
 Python 3.10 oder neuer mit Tkinter erforderlich. Unter Windows und macOS ist Tkinter bei der Installation von python.org enthalten; unter Debian/Ubuntu wird es über `python3-tk` bereitgestellt.
 
@@ -48,9 +55,9 @@ Ein Klick auf „Domain“ oder „Gültig bis (lokal)“ sortiert aufsteigend, 
 
 Die Tabelle zeigt Ablaufdatum, Restlaufzeit beziehungsweise die Zeit seit Ablauf und den Prüfzeitpunkt. Ein Klick auf eine Zeile zeigt Fehlerdetails. Zeiten werden lokal angezeigt, Berechnungen erfolgen in UTC. Bei Vertrauens- oder Namensfehlern lässt sich der Beginn des Fehlers nicht aus dem Zertifikat ermitteln; die angezeigte Restlaufzeit ist dann nur der zeitliche Gültigkeitszeitraum.
 
-Die Domainliste liegt ausschließlich in `domains.json` im aktuellen Ausführungsordner (Arbeitsverzeichnis). Fehlt die Datei, wird beim Start eine neue Datei mit einer leeren Liste (`[]`) angelegt. Beim Hinzufügen und Entfernen wird sie automatisch aktualisiert. Der Ordner muss beschreibbar sein; Speicherfehler werden angezeigt.
+Die Domainliste liegt ausschließlich in `domains.json` neben der entpackten App bzw. EXE. Beim Start aus dem Quellcode liegt sie im aktuellen Arbeitsverzeichnis. Fehlt die Datei, wird beim Start eine neue Datei mit einer leeren Liste (`[]`) angelegt. Beim Hinzufügen und Entfernen wird sie automatisch aktualisiert. Der Ordner muss beschreibbar sein; Speicherfehler werden angezeigt.
 
-Es werden keine Domainlisten aus früheren Speicherorten übernommen. Für die Kundenauslieferung keine eigene `domains.json` mitliefern. Beim Start aus einem Terminal bestimmt dessen aktueller Ordner den Speicherort, auch wenn die Programmdatei in einem anderen Ordner liegt.
+Es werden keine Domainlisten aus früheren Speicherorten übernommen. Für die Kundenauslieferung keine eigene `domains.json` mitliefern. Beim Start des Python-Skripts aus einem Terminal bestimmt dessen aktueller Ordner den Speicherort, auch wenn die Programmdatei in einem anderen Ordner liegt.
 
 Prüfergebnisse werden nur während der Sitzung angezeigt und beim nächsten Start neu ermittelt. Es gibt keine feste Begrenzung der Domainanzahl; acht Domains werden gleichzeitig geprüft. Pro Netzwerkverbindung gilt ein Timeout von acht Sekunden; DNS-Auflösung kann betriebssystembedingt länger dauern. Die Oberfläche bleibt während der Prüfung bedienbar; Änderungen an der Liste sind bis zum Abschluss gesperrt.
 
@@ -67,6 +74,12 @@ Domains werden lokal gespeichert. Die Prüfung kontaktiert DNS und den jeweilige
 ```sh
 python -m unittest discover -s tests -v
 ```
+
+## Desktop-Pakete bauen
+
+Der GitHub-Actions-Workflow „Desktop-Pakete“ baut und testet ZIPs nativ
+auf Windows x64, macOS Apple Silicon und macOS Intel. Die Pakete stehen
+beim jeweiligen erfolgreichen Workflow-Lauf als Artefakte bereit.
 
 ## Lizenz
 

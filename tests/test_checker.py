@@ -139,6 +139,17 @@ class PortableStorageTests(unittest.TestCase):
         with patch.object(checker.Path, 'cwd', return_value=Path('/customer-folder')):
             self.assertEqual(checker.data_path(), Path('/customer-folder/domains.json'))
 
+    def test_frozen_windows_keeps_list_beside_executable(self):
+        target = Path.cwd() / 'Kunden Ordner'
+        with patch.object(checker.sys, 'frozen', True, create=True), patch.object(checker.sys, 'platform', 'win32'), patch.object(checker.sys, 'executable', str(target / 'SSL Domain Checker.exe')):
+            self.assertEqual(checker.data_path(), target / 'domains.json')
+
+    def test_frozen_mac_keeps_list_beside_app_bundle(self):
+        target = Path.cwd() / 'Kunden Ordner'
+        executable = target / 'SSL Domain Checker.app' / 'Contents' / 'MacOS' / 'SSL Domain Checker'
+        with patch.object(checker.sys, 'frozen', True, create=True), patch.object(checker.sys, 'platform', 'darwin'), patch.object(checker.sys, 'executable', str(executable)):
+            self.assertEqual(checker.data_path(), target / 'domains.json')
+
     def test_existing_list_is_preserved(self):
         with tempfile.TemporaryDirectory() as directory:
             path = Path(directory) / 'domains.json'

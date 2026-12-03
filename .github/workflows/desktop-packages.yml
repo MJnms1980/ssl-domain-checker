@@ -1,0 +1,103 @@
+name: Desktop-Pakete
+on:
+  workflow_dispatch:
+  push:
+    branches: [build/desktop-packages]
+    paths:
+      - '.github/workflows/desktop-packages.yml'
+      - 'ssl_domain_checker.py'
+      - 'requirements*.txt'
+      - 'tests/**'
+      - 'PAKET-HINWEISE.txt'
+
+permissions:
+  contents: read
+
+jobs:
+  package:
+    name: ${{ matrix.target }}
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 18
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: macos-15
+            target: macOS-arm64
+          - runner: macos-15-intel
+            target: macOS-x64
+          - runner: windows-2022
+            target: Windows-x64
+    env:
+      TARGET: ${{ matrix.target }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: python -m pip install -r requirements-build.txt
+      - run: python -m unittest discover -s tests -v
+      - name: macOS-App bauen und ZIP testen
+        if: runner.os == 'macOS'
+        shell: bash
+        run: |
+          set -euxo pipefail
+          python -m PyInstaller --noconfirm --clean --windowed --onedir \
+            --name 'SSL Domain Checker' --osx-bundle-identifier de.it-janz.ssl-domain-checker \
+            --collect-data certifi ssl_domain_checker.py
+          mkdir -p 'stage/SSL Domain Checker' packages
+          mv 'dist/SSL Domain Checker.app' 'stage/SSL Domain Checker/'
+          cp LICENSE PAKET-HINWEISE.txt 'stage/SSL Domain Checker/'
+          archive="$PWD/packages/SSL-Domain-Checker-$TARGET.zip"
+          ditto -c -k --sequesterRsrc --keepParent 'stage/SSL Domain Checker' "$archive"
+          smoke="$(mktemp -d)"
+          ditto -x -k "$archive" "$smoke"
+          folder="$smoke/SSL Domain Checker"
+          app="$folder/SSL Domain Checker.app"
+          if [[ "$TARGET" == macOS-arm64 ]]; then architecture=arm64; else architecture=x86_64; fi
+          lipo -verify_arch "$architecture" "$app/Contents/MacOS/SSL Domain Checker"
+          test ! -e "$folder/domains.json"
+          mkdir "$smoke/other"
+          cd "$smoke/other"
+          open -W -n "$app" --args --packaging-smoke-test
+          test -f "$folder/.packaging-smoke-ok"
+          test "$(cat "$folder/domains.json")" = '[]'
+          test ! -e "$PWD/domains.json"
+          printf '%s\n' '["customer.example"]' > "$folder/domains.json"
+          rm "$folder/.packaging-smoke-ok"
+          open -W -n "$app" --args --packaging-smoke-test
+          test -f "$folder/.packaging-smoke-ok"
+          test "$(cat "$folder/domains.json")" = '["customer.example"]'
+
+      - name: Windows-EXE bauen und ZIP testen
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          python -m PyInstaller --noconfirm --clean --windowed --onefile --noupx --name 'SSL Domain Checker' --collect-data certifi ssl_domain_checker.py
+          if ($LASTEXITCODE -ne 0) { throw 'PyInstaller failed' }
+          New-Item -ItemType Directory -Force 'stage/SSL Domain Checker','packages' | Out-Null
+          Copy-Item 'dist/SSL Domain Checker.exe','LICENSE','PAKET-HINWEISE.txt' 'stage/SSL Domain Checker/'
+          $archive = "packages/SSL-Domain-Checker-$env:TARGET.zip"
+          Compress-Archive -Path 'stage/SSL Domain Checker' -DestinationPath $archive
+          $smoke = Join-Path $env:RUNNER_TEMP 'checker-smoke'
+          Expand-Archive -LiteralPath $archive -DestinationPath $smoke
+          $folder = Join-Path $smoke 'SSL Domain Checker'
+          $app = Join-Path $folder 'SSL Domain Checker.exe'
+          $list = Join-Path $folder 'domains.json'
+          $marker = Join-Path $folder '.packaging-smoke-ok'
+          if (Test-Path -LiteralPath $list) { throw 'Private domain list found in ZIP' }
+          $other = (New-Item -ItemType Directory -Path (Join-Path $smoke 'other')).FullName
+          $process = Start-Process -FilePath $app -WorkingDirectory $other -ArgumentList '--packaging-smoke-test' -Wait -PassThru
+          if ($process.ExitCode -ne 0 -or !(Test-Path -LiteralPath $marker) -or (Get-Content -LiteralPath $list -Raw).Trim() -ne '[]' -or (Test-Path (Join-Path $other 'domains.json'))) { throw 'First launch failed' }
+          Set-Content -LiteralPath $list -Value '["customer.example"]' -Encoding utf8NoBOM
+          Remove-Item -LiteralPath $marker -Force
+          $process = Start-Process -FilePath $app -WorkingDirectory $other -ArgumentList '--packaging-smoke-test' -Wait -PassThru
+          if ($process.ExitCode -ne 0 -or !(Test-Path -LiteralPath $marker) -or (Get-Content -LiteralPath $list -Raw).Trim() -ne '["customer.example"]') { throw 'Second launch failed' }
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: SSL-Domain-Checker-${{ matrix.target }}
+          path: packages/SSL-Domain-Checker-${{ matrix.target }}.zip
+          compression-level: 0
+          if-no-files-found: error

@@ -178,8 +178,15 @@ def check_domain(domain, timeout=8):
 
 
 def data_path():
-    """Store the customer list in the current working directory."""
-    return Path.cwd() / 'domains.json'
+    """Use the working directory for source runs, app directory for desktop builds."""
+    folder = Path.cwd()
+    if getattr(sys, 'frozen', False):
+        folder = Path(sys.executable).absolute().parent
+        if sys.platform == 'darwin' and (folder.name, folder.parent.name) == ('MacOS', 'Contents'):
+            bundle = folder.parent.parent
+            if bundle.suffix == '.app':
+                folder = bundle.parent
+    return folder / 'domains.json'
 
 
 def save_domains(path, domains):
@@ -286,7 +293,7 @@ class App:
             for domain in load_domains(self.path):
                 self.table.insert('', 'end', iid=domain, values=(domain, 'Noch nicht geprüft', '—', '—', '—'))
         except (OSError, ValueError) as error:
-            messagebox.showerror('Domainliste nicht geladen', f'{error}\nSpeicherort: {self.path}\nEine bestehende Datei wird nicht automatisch überschrieben.')
+            messagebox.showerror('Domainliste nicht geladen', f'{error}\nSpeicherort: {self.path}\nEine bestehende Datei wird nicht automatisch überschrieben.\nBitte starte das Programm in einem beschreibbaren Ordner.')
         root.protocol('WM_DELETE_WINDOW', self.close)
         root.after(100, self.poll)
 
@@ -456,9 +463,21 @@ class App:
 
 def main():
     import tkinter as tk
-    from tkinter import messagebox
+    smoke = getattr(sys, 'frozen', False) and sys.argv[1:] == ['--packaging-smoke-test']
+    if smoke:
+        context = verification_context()
+        if not context.check_hostname or context.verify_mode != ssl.CERT_REQUIRED or not context.get_ca_certs():
+            raise RuntimeError('Kein aktiver Zertifikatsspeicher.')
     root = tk.Tk()
-    App(root)
+    app = App(root)
+    if smoke:
+        root.update()
+        expected = load_domains(app.path)
+        if tuple(app.table.get_children()) != tuple(expected):
+            raise RuntimeError('Domainliste nicht korrekt geladen.')
+        app.path.with_name('.packaging-smoke-ok').write_text('ok\n', encoding='utf-8')
+        root.destroy()
+        return
     root.mainloop()
 
 

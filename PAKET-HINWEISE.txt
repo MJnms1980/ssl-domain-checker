@@ -1,0 +1,18 @@
+SSL Domain Checker | IT-Janz
+
+1. ZIP vollständig in einen Ordner entpacken, in dem Sie Dateien speichern dürfen.
+2. macOS: „SSL Domain Checker.app“ öffnen. Für Apple-Chips (M1 und neuer) macOS-arm64
+   wählen, für Intel-Macs macOS-x64.
+   Windows: „SSL Domain Checker.exe“ öffnen (Windows x64).
+3. Python muss nicht installiert werden. Die App erstellt beim ersten Start
+   eine leere domains.json direkt neben sich. Sie übernimmt keine alte Liste
+   aus einem anderen Ordner. Eigene Domainlisten sind nicht im ZIP enthalten.
+   Wenn Sie die Anwendung verschieben und die Liste behalten wollen, verschieben
+   Sie die Datei domains.json in denselben Zielordner.
+
+Diese Builds sind nicht mit einem Apple Developer ID- oder Windows-Code-
+Signing-Zertifikat von IT-Janz signiert. macOS Gatekeeper oder Windows
+SmartScreen können beim Start warnen oder ihn nach Firmenrichtlinie sperren.
+Bei einer Sperre bitte an die zuständige IT wenden.
+
+Quellcode (MIT): https://github.com/MJnms1980/ssl-domain-checker

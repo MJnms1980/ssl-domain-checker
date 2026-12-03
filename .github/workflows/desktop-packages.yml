@@ -55,7 +55,7 @@ jobs:
           folder="$smoke/SSL Domain Checker"
           app="$folder/SSL Domain Checker.app"
           if [[ "$TARGET" == macOS-arm64 ]]; then architecture=arm64; else architecture=x86_64; fi
-          lipo -verify_arch "$architecture" "$app/Contents/MacOS/SSL Domain Checker"
+          lipo "$app/Contents/MacOS/SSL Domain Checker" -verify_arch "$architecture"
           test ! -e "$folder/domains.json"
           mkdir "$smoke/other"
           cd "$smoke/other"

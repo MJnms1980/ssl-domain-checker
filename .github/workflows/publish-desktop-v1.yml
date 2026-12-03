@@ -1,0 +1,73 @@
+name: Desktop-Release v1.0.0
+on:
+  push:
+    branches: [release/v1.0.0-desktop]
+    paths: ['.github/workflows/publish-desktop-v1.yml']
+permissions: {}
+concurrency:
+  group: desktop-release-v1-0-0
+  cancel-in-progress: false
+jobs:
+  publish:
+    if: github.repository == 'MJnms1980/ssl-domain-checker' && github.ref == 'refs/heads/release/v1.0.0-desktop'
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    permissions:
+      actions: read
+      contents: write
+    steps:
+      - name: Geprüfte Pakete unverändert veröffentlichen
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          TESTED_SHA: 58e5bc72e819de59318cfc08decabfe8653a7650
+          TESTED_RUN: '47091732000'
+          TAG: v1.0.0
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(gh run view "$TESTED_RUN" --json conclusion,headSha --jq '.conclusion + "/" + .headSha')" = "success/$TESTED_SHA"
+          gh run download "$TESTED_RUN" --pattern 'SSL-Domain-Checker-*' --dir work
+          mkdir assets
+          for target in macOS-arm64 macOS-x64 Windows-x64; do
+            name="SSL-Domain-Checker-$target"
+            cp -- "work/$name/$name.zip" assets/
+          done
+          cat > checksums.txt <<'EOF'
+          354936df8a234386fe5eaf44e1f254c5cb2d6a6c4975a49dbd1ca48feb9b9aa1  assets/SSL-Domain-Checker-macOS-arm64.zip
+          6d77645c01af44b530a549b70349f069c59296921c3fa1b00d43d930b311fab3  assets/SSL-Domain-Checker-macOS-x64.zip
+          b98ff7a01cc270f9f6c3f991b053468cfded8954f41799851faa8401c33a6351  assets/SSL-Domain-Checker-Windows-x64.zip
+          EOF
+          sha256sum -c checksums.txt
+          cat > notes.md <<'EOF'
+          Erste Desktop-Version des SSL Domain Checkers. Eine separate Python-Installation ist nicht erforderlich.
+
+          | System | Download |
+          | --- | --- |
+          | macOS mit Apple-Chip (M1 und neuer) | `SSL-Domain-Checker-macOS-arm64.zip` |
+          | macOS mit Intel-Chip | `SSL-Domain-Checker-macOS-x64.zip` |
+          | Windows (64 Bit, x64) | `SSL-Domain-Checker-Windows-x64.zip` |
+
+          **Start:** ZIP vollständig in einen beschreibbaren Ordner entpacken und die `.app` oder `.exe` öffnen. Beim ersten Start entsteht dort eine leere `domains.json`. Es sind keine Domainlisten enthalten; alte Listen aus anderen Ordnern werden nicht importiert.
+
+          **Hinweis für Firmenrechner:** Die macOS-Pakete sind nicht mit einer Developer ID signiert oder notarisiert; die Windows-Datei ist nicht offiziell signiert. Gatekeeper oder SmartScreen können warnen oder den Start gemäß Firmenrichtlinie sperren.
+
+          Lizenz: MIT. Native Starttests auf allen drei Plattformen: [GitHub Actions](https://github.com/MJnms1980/ssl-domain-checker/actions/runs/47091732000).
+          EOF
+          if gh release view "$TAG" --json isDraft --jq '.isDraft' >/dev/null 2>&1; then
+            echo 'Release already exists; refusing to overwrite it.' >&2
+            exit 1
+          fi
+          gh release create "$TAG" assets/*.zip --target "$TESTED_SHA" --draft --title 'SSL Domain Checker v1.0.0' --notes-file notes.md
+          gh release view "$TAG" --json assets --jq '.assets[].name' | sort > received.txt
+          printf '%s\n' SSL-Domain-Checker-Windows-x64.zip SSL-Domain-Checker-macOS-arm64.zip SSL-Domain-Checker-macOS-x64.zip | sort | diff -u - received.txt
+          gh release edit "$TAG" --draft=false --latest
+          test "$(gh release view "$TAG" --json isDraft --jq '.isDraft')" = false
+          mv assets originals
+          mkdir assets
+          for src in originals/*.zip; do
+            file="${src##*/}"
+            curl --fail --silent --show-error --location --retry 4 --retry-all-errors --max-time 30 --output "assets/$file" "https://github.com/$GH_REPO/releases/download/$TAG/$file"
+          done
+          sha256sum -c checksums.txt
+          gh release view "$TAG" --json url,isDraft,tagName,assets
